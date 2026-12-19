@@ -1,0 +1,32 @@
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+}
+
+android {
+    namespace "id.dani.ambulancesimulator"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "id.dani.ambulancesimulator"
+        minSdk 24
+        targetSdk 36
+        versionCode 4
+        versionName "1.1.1"
+    }
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// VM init script disables javac tasks for Flutter builds; this is a Java app.
+tasks.configureEach {
+    if (name == "compileDebugJavaWithJavac" || name == "compileReleaseJavaWithJavac") {
+        enabled = true
+    }
+}

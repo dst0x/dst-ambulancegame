@@ -1,0 +1,23 @@
+# Android / Gradle
+.gradle/
+build/
+android-app/app/build/
+android-app/local.properties
+*.apk
+*.aab
+*.keystore
+
+# Unity
+unity-project/Library/
+unity-project/Temp/
+unity-project/obj/
+unity-project/Build/
+unity-project/Logs/
+unity-project/UserSettings/
+*.csproj
+*.sln
+
+# Umum
+.DS_Store
+*.zip
+*.pdf
