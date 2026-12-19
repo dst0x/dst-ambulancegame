@@ -7,6 +7,8 @@ Game simulator ambulans 3D: jemput pasien, antar ke rumah sakit sebelum waktu ha
 - 1000 tantangan prosedural, dari Mudah sampai Legendaris, dengan bintang dan progres tersimpan
 - Pasien stabil/kritis dengan bar kondisi, tiga rumah sakit
 - Kota 3D detail: gedung, rumah, pohon, pejalan kaki, polisi lalu lintas, lampu lalu lintas, lalu lintas kendaraan
+- Langit detail berawan berlapis, tekstur mobil jelas, sungai realistis beriak dengan refleksi dan buih tepi
+- Peta kota diperluas dan karakter orang lebih detail
 - Tabrakan solid untuk pohon, trotoar, mobil, hewan, manusia, gedung, tiang, dan pagar
 - Controller sentuh: panah kiri/kanan, pedal GAS/REM, sirene, nitro
 - Minimap, cuaca siang/sore/malam, garasi upgrade, pencapaian
