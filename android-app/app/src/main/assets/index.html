@@ -23,7 +23,7 @@ html,body{height:100%;overflow:hidden;background:#1668c4;font-family:system-ui,S
 #condLabel{font-size:11px;font-weight:800;letter-spacing:.4px}
 #condBar{height:9px;background:#e3ebf1;border-radius:99px;overflow:hidden;margin-top:3px}
 #condFill{height:100%;width:100%;background:#57b96a;border-radius:99px;transition:width .25s linear}
-body.q2 #vignette,body.q3 #vignette{display:none}body.q2 #condFill,body.q3 #condFill{transition:none}
+body.q2 #vignette,body.q3 #vignette,body.postfx #vignette{display:none}body.q2 #condFill,body.q3 #condFill{transition:none}
 body.q3 .panel{box-shadow:none}
 .toolbar{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
 #hudMore{display:contents}#btnHudMenu{display:none}
@@ -136,26 +136,37 @@ document.getElementById('startBtn').textContent='Memuat kota…';
 addEventListener('DOMContentLoaded',function(){
 addEventListener('error',function(e){var d=document.getElementById('err');d.style.display='block';d.textContent='Ada kendala memuat game: '+(e.message||'error');});
 var REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
-/* Budget render HP agresif (target 60fps HP menengah): default mode Hemat,
-   pixel ratio HP maks 1, shadow 512/mati, fog+LOD pendek, awan/burung/
-   partikel sedikit. Kualitas adaptif turun cepat, naik lambat, tidak
-   melewati batas pilihan pengguna (QCAP, tombol Grafis). */
+/* Grafik tajam di HP tanpa mengorbankan FPS (target 60fps HP menengah):
+   default Hemat, lalu Dynamic Resolution Scaling (DRS) berbasis FPS
+   menaikkan resolusi render hanya bila ada headroom terbukti dan
+   menurunkannya lebih dulu sebelum tier kualitas ikut turun. Satu pass
+   post murah (FXAA ringan + unsharp + grade sinematik + vignette)
+   mempertajam hasil upscale; MSAA hanya di tier Tinggi. Shadow selektif,
+   fog+LOD tetap agresif. Adaptif tidak melewati batas pilihan pengguna
+   (QCAP, tombol Grafis) dan tidak bereaksi saat menu/jeda/sheet. */
 var IS_MOBILE=matchMedia('(pointer:coarse)').matches||innerWidth<900||'ontouchstart' in window;
-var QT=[{name:'Tinggi',pr:1.6,shadow:1536,shadowOn:true,shadowEvery:1,fog:[210,640],far:900,anim:1,radius:1.2,clouds:20,stars:750,birds:1,dyn:280,ped:220,mm:9,hud:6},
- {name:'Seimbang',pr:1,shadow:512,shadowOn:true,shadowEvery:2,fog:[110,320],far:520,anim:2,radius:1.6,clouds:10,stars:320,birds:1,dyn:165,ped:115,mm:12,hud:8},
- {name:'Hemat',pr:.92,shadow:512,shadowOn:true,shadowEvery:3,fog:[82,255],far:455,anim:3,radius:1.8,clouds:6,stars:150,birds:0,dyn:135,ped:92,mm:15,hud:10},
- {name:'Sangat Hemat',pr:.72,shadow:0,shadowOn:false,shadowEvery:99,fog:[65,195],far:425,anim:4,radius:2,clouds:3,stars:70,birds:0,dyn:108,ped:72,mm:20,hud:12}];
+var QT=[{name:'Tinggi',pr:1.6,prMin:1.05,prMax:1.85,shadow:1536,shadowM:1024,shadowExt:IS_MOBILE?46:64,shadowOn:true,shadowEvery:1,msaa:IS_MOBILE?2:4,fxaa:.35,sharp:.30,sat:1.06,fog:[210,640],far:900,anim:1,radius:1.2,clouds:20,stars:750,birds:1,dyn:280,ped:220,mm:9,hud:6},
+ {name:'Seimbang',pr:1.05,prMin:.72,prMax:1.32,shadow:768,shadowM:640,shadowExt:IS_MOBILE?38:52,shadowOn:true,shadowEvery:2,msaa:IS_MOBILE?0:2,fxaa:.8,sharp:.42,sat:1.07,fog:[110,320],far:520,anim:2,radius:1.3,clouds:10,stars:320,birds:1,dyn:165,ped:115,mm:12,hud:8},
+ {name:'Hemat',pr:.95,prMin:.62,prMax:1.16,shadow:640,shadowM:512,shadowExt:IS_MOBILE?32:38,shadowOn:true,shadowEvery:3,msaa:0,fxaa:.9,sharp:.50,sat:1.08,fog:[82,255],far:455,anim:3,radius:1.4,clouds:6,stars:150,birds:0,dyn:135,ped:92,mm:15,hud:10},
+ {name:'Sangat Hemat',pr:.72,prMin:.55,prMax:.85,shadow:0,shadowM:0,shadowExt:32,shadowOn:false,shadowEvery:99,msaa:0,fxaa:0,sharp:0,sat:1,fog:[65,195],far:425,anim:4,radius:2,clouds:3,stars:70,birds:0,dyn:108,ped:72,mm:20,hud:12}];
 var QLEVEL=IS_MOBILE?2:0,QCAP=QLEVEL;
 var qWinT=0,qWinF=0,qGood=0,qCool=1.2,fpsEMA=60,frameAcc=0;
-function effPR(){return Math.min(devicePixelRatio||1,QT[QLEVEL].pr,IS_MOBILE?1:99);}
+/* DRS: mulai konservatif di HP (eff ~0,87, di bawah Hemat lama 0,92;
+   pass post mempertajam upscale-nya), naik bertahap saat mulus,
+   ceiling hasil belajar mencegah osilasi di batas vsync */
+var drs=IS_MOBILE?.92:1,drsGood=0,drsCool=0,drsCeil=99;
+function effPR(){const q=QT[QLEVEL];
+ return Math.max(q.prMin,Math.min(q.prMax,q.pr*drs));}
+function effShadow(q){return IS_MOBILE?q.shadowM:q.shadow;}
 var SOFTWARE=false;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0xffc98a);
 scene.fog=new THREE.Fog(0xdcb58c,QT[QLEVEL].fog[0],QT[QLEVEL].fog[1]);
 /* near .5 (not .1) keeps depth precision high -> no z-fighting flicker */
 const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.5,QT[QLEVEL].far);
 camera.position.set(0,13.5,98);camera.lookAt(0,10,-90);
-/* HP: tanpa MSAA (fill-rate) — pixel ratio <=1 + upscale lembut menjaga tepi
-   tetap halus; desktop tetap MSAA + PCFSoft */
+/* HP: tanpa MSAA canvas (fill-rate) — FXAA+sharpen di pass post menjaga
+   tepi tetap halus dan tajam; MSAA render-target hanya tier Tinggi.
+   Desktop: MSAA canvas untuk jalur langsung (Sangat Hemat) + PCFSoft */
 const renderer=new THREE.WebGLRenderer({antialias:!IS_MOBILE,stencil:false,
  powerPreference:'high-performance',preserveDrawingBuffer:false});
 renderer.setPixelRatio(effPR());
@@ -164,6 +175,22 @@ renderer.shadowMap.enabled=QT[QLEVEL].shadowOn;
 renderer.shadowMap.type=IS_MOBILE?THREE.PCFShadowMap:THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
 renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.14;
+renderer.info.autoReset=false; /* reset manual di renderFrame: hitung scene+post */
+/* anisotropic filtering maksimal aman: 8 di HP (jalan/fasad miring jauh
+   lebih tajam, biaya kecil), 16 desktop; semua tekstur ber-mipmap */
+const MAX_ANISO=renderer.capabilities.getMaxAnisotropy();
+const ANISO=Math.min(IS_MOBILE?8:16,MAX_ANISO); /* plafon aman */
+const IS_WEBGL2=!!renderer.capabilities.isWebGL2;
+/* aniso awal hemat (4 di HP); naik ke 8 hanya setelah DRS membuktikan
+   headroom FPS, turun lagi bila resolusi harus diturunkan. Mengubah
+   anisotropy hanya mengubah parameter sampler, tanpa upload ulang. */
+let anisoNow=IS_MOBILE?Math.min(4,MAX_ANISO):ANISO;
+const TEXREG=[];
+function setAniso(v){v=Math.min(v,MAX_ANISO);
+ if(v===anisoNow)return;anisoNow=v;
+ TEXREG.forEach(t=>{t.anisotropy=v;});}
+function anisoForTier(){if(!IS_MOBILE)return ANISO;
+ return QLEVEL===0?8:(QLEVEL===1?6:(QLEVEL===2?4:2));}
 document.getElementById('game').appendChild(renderer.domElement);
 renderer.domElement.addEventListener('webglcontextlost',function(e){e.preventDefault();
  var d=document.getElementById('err');d.style.display='block';
@@ -178,8 +205,8 @@ try{const gl=renderer.getContext(),
 const hemi=new THREE.HemisphereLight(0xbcd8f2,0x4a6b3a,IS_MOBILE?.4:.34);scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xffa050,2.45);
 sun.castShadow=QT[QLEVEL].shadowOn;
-var SHADOW_EXT=IS_MOBILE?36:64;
-sun.shadow.mapSize.set(QT[QLEVEL].shadow||512,QT[QLEVEL].shadow||512);
+var SHADOW_EXT=QT[QLEVEL].shadowExt;
+sun.shadow.mapSize.set(effShadow(QT[QLEVEL])||512,effShadow(QT[QLEVEL])||512);
 sun.shadow.camera.left=-SHADOW_EXT;sun.shadow.camera.right=SHADOW_EXT;
 sun.shadow.camera.top=SHADOW_EXT;sun.shadow.camera.bottom=-SHADOW_EXT;
 sun.shadow.camera.near=10;sun.shadow.camera.far=300;
@@ -187,6 +214,93 @@ sun.shadow.bias=-0.00008;sun.shadow.normalBias=.16;sun.shadow.radius=QT[QLEVEL].
 scene.add(sun);scene.add(sun.target);
 if(!IS_MOBILE){const fill=new THREE.DirectionalLight(0xa8d4ff,.2);
  fill.position.set(-60,50,-80);scene.add(fill);}
+/* ---------- pass post satu layar penuh: FXAA ringan + unsharp mask +
+   grade sinematik (saturasi/vibrance, kurva kontras lembut, split-tone
+   hangat-dingin) + vignette + dither anti-banding. 5-7 tap tekstur,
+   jauh lebih murah daripada menaikkan resolusi mentah. Scene dirender
+   ke render target sRGB (tone mapping ACES tetap jalan di material),
+   shader bekerja di ruang display lalu menulis langsung ke canvas.
+   Sangat Hemat & render software: jalur langsung tanpa post. ---------- */
+const postUniforms={tDiffuse:{value:null},uTexel:{value:new THREE.Vector2(1/1280,1/720)},
+ uSharp:{value:.5},uFxaa:{value:.85},uSat:{value:1.12}};
+const postScene=new THREE.Scene();
+const postCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+(function(){const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
+ const m=new THREE.Mesh(g,new THREE.ShaderMaterial({uniforms:postUniforms,
+  depthTest:false,depthWrite:false,
+  vertexShader:'varying vec2 vUv;void main(){vUv=position.xy*0.5+0.5;'+
+   'gl_Position=vec4(position.xy,0.0,1.0);}',
+  fragmentShader:
+   'uniform sampler2D tDiffuse;uniform vec2 uTexel;uniform float uSharp;'+
+   'uniform float uFxaa;uniform float uSat;varying vec2 vUv;'+
+   'float luma(vec3 c){return dot(c,vec3(0.299,0.587,0.114));}'+
+   'void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;'+
+   'vec3 n=texture2D(tDiffuse,vUv+vec2(0.0,uTexel.y)).rgb;'+
+   'vec3 s=texture2D(tDiffuse,vUv-vec2(0.0,uTexel.y)).rgb;'+
+   'vec3 e=texture2D(tDiffuse,vUv+vec2(uTexel.x,0.0)).rgb;'+
+   'vec3 w=texture2D(tDiffuse,vUv-vec2(uTexel.x,0.0)).rgb;'+
+   'float lc=luma(c),ln=luma(n),ls=luma(s),le=luma(e),lw=luma(w);'+
+   'float lmin=min(lc,min(min(ln,ls),min(le,lw)));'+
+   'float lmax=max(lc,max(max(ln,ls),max(le,lw)));'+
+   'float range=lmax-lmin;float blend=0.0;vec3 col=c;'+
+   /* FXAA ringan: haluskan sepanjang arah tepi, bukan melintasinya */
+   'if(range>max(0.0312,lmax*0.125)){'+
+   'vec2 grad=vec2(le-lw,ls-ln);'+
+   'vec2 dir=vec2(-grad.y,grad.x);'+
+   'float dl=max(abs(dir.x),abs(dir.y));'+
+   'if(dl>0.0001){dir=dir/dl*uTexel*1.6;'+
+   'vec3 a=texture2D(tDiffuse,vUv+dir).rgb;'+
+   'vec3 b=texture2D(tDiffuse,vUv-dir).rgb;'+
+   'blend=clamp(range*2.4,0.0,0.5)*uFxaa;'+
+   'col=mix(c,(a+b)*0.5,blend);}}'+
+   /* unsharp mask memakai tap tetangga yang sudah diambil; delta
+      dibatasi supaya tidak muncul halo, dikurangi di tepi FXAA */
+   'vec3 avg=(n+s+e+w)*0.25;'+
+   'col+=clamp((c-avg)*uSharp*(1.0-blend*0.8),vec3(-0.085),vec3(0.085));'+
+   /* grade sinematik: saturasi + vibrance warna pudar, kurva S lembut,
+      bayangan sedikit dingin, highlight sedikit hangat */
+   'float l=luma(col);'+
+   'float mx=max(col.r,max(col.g,col.b));'+
+   'col=mix(vec3(l),col,uSat+(1.0-mx)*0.10);'+
+   'col=mix(col,col*col*(3.0-2.0*col),0.14);'+
+   'col+=vec3(-0.004,0.002,0.010)*(1.0-l)+vec3(0.010,0.004,-0.006)*l*l;'+
+   'vec2 vd=(vUv-vec2(0.5,0.46))*vec2(1.12,1.28);'+
+   'col*=1.0-0.17*smoothstep(0.42,1.02,length(vd));'+
+   'col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0;'+
+   'gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);}'}));
+ m.frustumCulled=false;postScene.add(m);})();
+let postRT=null,postSamples=-1,postOn=false;
+function syncPost(){const q=QT[QLEVEL];
+ postOn=QLEVEL<3&&(!SOFTWARE||QCAP<3); /* software: hanya bila pengguna memilih manual */
+ document.body.classList.toggle('postfx',postOn);
+ if(!postOn)return;
+ const w=Math.max(2,Math.floor(innerWidth*effPR())),
+  h=Math.max(2,Math.floor(innerHeight*effPR())),
+  samples=IS_WEBGL2?q.msaa:0;
+ if(!postRT||postSamples!==samples){
+  if(postRT)postRT.dispose();
+  const opts={minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,
+   depthBuffer:true,stencilBuffer:false};
+  postRT=samples>0?new THREE.WebGLMultisampleRenderTarget(w,h,opts)
+   :new THREE.WebGLRenderTarget(w,h,opts);
+  if(samples>0)postRT.samples=samples;
+  postRT.texture.encoding=THREE.sRGBEncoding;
+  postRT.texture.generateMipmaps=false;
+  postSamples=samples;}
+ else if(postRT.width!==w||postRT.height!==h)postRT.setSize(w,h);
+ postUniforms.tDiffuse.value=postRT.texture;
+ postUniforms.uTexel.value.set(1/w,1/h);
+ postUniforms.uSharp.value=q.sharp;
+ postUniforms.uFxaa.value=q.fxaa;
+ postUniforms.uSat.value=q.sat;}
+function renderFrame(){renderer.info.reset();
+ if(postOn&&postRT){renderer.setRenderTarget(postRT);
+  renderer.render(scene,camera);
+  renderer.setRenderTarget(null);
+  renderer.render(postScene,postCam);}
+ else renderer.render(scene,camera);}
+
 /* pantulan lingkungan lembut untuk cat glossy & kaca: kubus gradien langit
    kecil buatan canvas, tanpa aset eksternal dan hampir tanpa biaya */
 const envTex=(function(){
@@ -341,13 +455,16 @@ let fountainDrops=[],elevators=[],autoDoors=null;
 
 /* ---------- canvas textures ---------- */
 function ctex(w,h,draw){const cv=document.createElement('canvas');
- const sc=IS_MOBILE?(w>640?.5:(w>=384?.58:.75)):1; /* atlas/tekstur kecil di HP */
+ /* resolusi tekstur adaptif: permukaan dekat kamera (fasad, jalan,
+    papan nama, detail kecil) digambar lebih besar di HP; mipmap +
+    aniso menjaga yang jauh tetap bersih tanpa shimmer */
+ const sc=IS_MOBILE?(w>640?.67:(w>=384?.75:.9)):1;
  cv.width=Math.round(w*sc);cv.height=Math.round(h*sc);
  const g=cv.getContext('2d');g.scale(sc,sc);draw(g,w,h);
  const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;
  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.generateMipmaps=true;
  t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
- t.anisotropy=Math.min(IS_MOBILE?3:16,renderer.capabilities.getMaxAnisotropy());
+ t.anisotropy=anisoNow;TEXREG.push(t);
  return t;}
 /* gambar vektor yang sama di kanvas 1,5x: detail tajam tanpa ubah koordinat */
 function ctex2(w,h,draw){return ctex(w*1.5,h*1.5,(g)=>{g.scale(1.5,1.5);draw(g,w,h);});}
@@ -366,7 +483,7 @@ function softNormalTex(){const cv=document.createElement('canvas');
  const t=new THREE.CanvasTexture(cv);
  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.generateMipmaps=true;
  t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
- t.anisotropy=Math.min(IS_MOBILE?3:16,renderer.capabilities.getMaxAnisotropy());
+ t.anisotropy=anisoNow;TEXREG.push(t);
  return t;}
 const softNormal=softNormalTex();
 function normalClone(rx,ry,rot){const t=softNormal.clone();t.needsUpdate=true;
@@ -383,7 +500,8 @@ const roughTex=(function(){const cv=document.createElement('canvas');
    g.fillStyle=rg;g.beginPath();g.arc(x+ox,y+oy,r,0,6.29);g.fill();}));}
  const t=new THREE.CanvasTexture(cv);
  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.generateMipmaps=true;
- t.minFilter=THREE.LinearMipmapLinearFilter;return t;})();
+ t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;
+ t.anisotropy=Math.min(4,MAX_ANISO);return t;})();
 function roughClone(rx,ry,rot){const t=roughTex.clone();t.needsUpdate=true;
  t.repeat.set(rx,ry);if(rot){t.center.set(.5,.5);t.rotation=rot;}return t;}
 const grassTex=ctex2(256,256,(g,w,h)=>{
@@ -591,7 +709,7 @@ const ACELL={head:[0,0],tail:[1,0],grille:[2,0],rim:[3,0],
  plateA:[0,1],plateB:[1,1],plateC:[2,1],mirror:[3,1],
  dash:[0,2],carbon:[1,2],shutter:[2,2],fog:[3,2],
  vent:[0,3],badge:[1,3],speaker:[2,3],stripe:[3,3]};
-const atlasTex=(function(){const S=IS_MOBILE?640:1024,cv=document.createElement('canvas');
+const atlasTex=(function(){const S=IS_MOBILE?768:1024, /* atlas kendaraan dekat kamera */cv=document.createElement('canvas');
  cv.width=cv.height=S;const g=cv.getContext('2d'),cs=S/4;
  function cell(cx,cy,draw){g.save();g.translate(cx*cs,cy*cs);g.scale(cs/256,cs/256);
   g.beginPath();g.rect(0,0,256,256);g.clip();draw();g.restore();}
@@ -768,7 +886,7 @@ const atlasTex=(function(){const S=IS_MOBILE?640:1024,cv=document.createElement(
  const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;
  t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;
  t.magFilter=THREE.LinearFilter;
- t.anisotropy=Math.min(IS_MOBILE?3:16,renderer.capabilities.getMaxAnisotropy());
+ t.anisotropy=anisoNow;TEXREG.push(t);
  return t;})();
 const atlasMat=cheapMat({map:atlasTex,roughness:.36,
  metalness:.18,envMap:envTex,envMapIntensity:1.05,polygonOffset:true,
@@ -2324,6 +2442,9 @@ ANIM.beacons.forEach(a=>excl.add(a.m));
   if(!isFinite(_bb.min.x))return;
   mergedStatic.push({m:o,minX:_bb.min.x,maxX:_bb.max.x,
    minZ:_bb.min.z,maxZ:_bb.max.z});});
+ /* mesh statis tidak pernah bergerak: bekukan matriks lokalnya supaya
+    traversal updateMatrixWorld tiap frame jauh lebih murah di HP */
+ mergedStatic.forEach(o=>{o.m.updateMatrix();o.m.matrixAutoUpdate=false;});
 }
 /* LOD jarak: hide merged cells fully beyond the fog, and dynamic actors
    far from the camera (their motion math keeps running, draw calls drop) */
@@ -2391,7 +2512,7 @@ const cloudTex=(function(){const W=IS_MOBILE?512:1024,H=W/2,
  variant(0,0,424243);variant(W/2,0,987651);variant(0,H/2,135791);variant(W/2,H/2,246802);
  const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;
  t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;
- t.magFilter=THREE.LinearFilter;return t;})();
+ t.magFilter=THREE.LinearFilter;t.anisotropy=Math.min(4,MAX_ANISO);TEXREG.push(t);return t;})();
 const cloudUniforms={uTime:{value:0},uTex:{value:cloudTex},
  uTop:{value:new THREE.Color(0xffffff)},uShade:{value:new THREE.Color(0xc7d9e8)},
  uCam:{value:new THREE.Vector2(0,0)}};
@@ -2863,7 +2984,9 @@ let boatWake,boatBow;
   g.strokeStyle='rgba(244,251,255,.8)';g.lineWidth=5;
   g.beginPath();g.moveTo(118,4);g.lineTo(26,250);g.stroke();
   g.beginPath();g.moveTo(138,4);g.lineTo(230,250);g.stroke();
-  const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;return t;})();
+  const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;
+  t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;
+  t.magFilter=THREE.LinearFilter;t.anisotropy=anisoNow;TEXREG.push(t);return t;})();
  boatWake=new THREE.Mesh(new THREE.PlaneGeometry(8.5,17),
   new THREE.MeshBasicMaterial({map:wakeTex,transparent:true,opacity:.85,
    depthWrite:false}));
@@ -3899,13 +4022,15 @@ $('btnHudMenu').onclick=()=>$('hud').classList.toggle('open');
 $('btnQuality').onclick=$('btnQuality2').onclick=function(){
  const order=[2,1,0,3];
  QCAP=QLEVEL=order[(order.indexOf(QCAP)+1)%order.length];
- qGood=0;qCool=1.2;applyQuality();
+ qGood=0;qCool=1.2;drs=IS_MOBILE?.92:1;drsGood=0;drsCool=0;drsCeil=99;
+ applyQuality();
  showMsg('Kualitas grafis: '+QT[QLEVEL].name+
-  (QLEVEL>QCAP?'':'')+(IS_MOBILE&&QLEVEL===0?' (resolusi HP maks 1)':''),1700);};
+  (QLEVEL<3?' (resolusi adaptif mengikuti FPS)':''),1700);};
 checkAchievements(false);applyWeather();refreshMenu();updateHUD(0);drawMinimap();
 
 const clock=new THREE.Clock();let flash=0,slowMsgAt=0;
 let frame=0,ambientAcc=0,lastKmh=-1;
+let lastShadowFrame=-99,shadowDirty=true,lastShadowX=1e9,lastShadowZ=1e9;
 const _camTarget=new THREE.Vector3();
 function animate(){requestAnimationFrame(animate);
  try{
@@ -3916,19 +4041,37 @@ function animate(){requestAnimationFrame(animate);
  const rawDt=frameAcc;frameAcc=0;
  const dt=Math.min(rawDt,.05),t=clock.elapsedTime;
  frame++;
- /* kualitas adaptif: jendela 0,5 dtk, turun cepat bila <45fps
-    (2 tingkat bila <30fps), naik lambat setelah ~5 dtk mulus >57fps,
-    tidak melewati batas pilihan pengguna QCAP */
+ /* DRS + kualitas adaptif, jendela 0,5 dtk, hanya saat bermain aktif
+    (menu/jeda/sheet dibatasi 30fps, bukan sinyal beban GPU):
+    FPS turun -> resolusi turun lebih dulu (halus, tanpa pop fog/shadow);
+    tier turun hanya bila resolusi sudah di lantai dan FPS tetap <45.
+    FPS mulus >=58 -> resolusi naik bertahap sampai plafon tier atau
+    ceiling hasil belajar; tier naik hanya bila resolusi sudah mentok.
+    Tidak melewati batas pilihan pengguna QCAP. */
  if(!SOFTWARE&&rawDt>0&&rawDt<.25){
   fpsEMA+=(1/rawDt-fpsEMA)*.08;
-  if(qCool>0)qCool-=rawDt;
-  qWinT+=rawDt;qWinF++;
-  if(qWinT>=.5&&frame>40){const fps=qWinF/qWinT;qWinT=0;qWinF=0;
-   if(qCool<=0&&fps<45&&QLEVEL<3){
-    QLEVEL=Math.min(3,QLEVEL+(fps<30?2:1));qGood=0;qCool=.8;applyQuality();}
-   else if(fps>57&&QLEVEL>QCAP){if(++qGood>=10){QLEVEL--;qGood=0;
-    qCool=2;applyQuality();}}
-   else if(fps<=57)qGood=0;}}
+  if(playing&&!paused&&!sheetOpen){
+   if(qCool>0)qCool-=rawDt;
+   if(drsCool>0)drsCool-=rawDt;
+   qWinT+=rawDt;qWinF++;
+   if(qWinT>=.5&&frame>40){const fps=qWinF/qWinT;qWinT=0;qWinF=0;
+    const q=QT[QLEVEL],prNow=effPR();
+    if(fps<52&&prNow>q.prMin+.001){
+     drs=Math.max(q.prMin/q.pr,drs-(fps<40?.12:fps<46?.09:.05));
+     drsCeil=Math.min(drsCeil,drs+.03);
+     drsGood=0;qGood=0;applyResolution();}
+    else if(qCool<=0&&fps<45&&QLEVEL<3){
+     QLEVEL=Math.min(3,QLEVEL+(fps<30?2:1));
+     drs=1;drsGood=0;drsCeil=99;qGood=0;qCool=.8;applyQuality();}
+    else if(fps>=58){if(drsCeil<99)drsCeil+=.008; /* ceiling pulih perlahan */
+     const drsMax=Math.min(q.prMax/q.pr,drsCeil);
+     if(drs<drsMax-.001){
+      if(++drsGood>=3&&drsCool<=0){
+       drs=Math.min(drsMax,drs+.05);drsGood=0;drsCool=.5;applyResolution();}}
+     else if(QLEVEL>QCAP){if(++qGood>=8){QLEVEL--;drs=.92;
+      drsGood=0;drsCeil=99;qGood=0;qCool=2;applyQuality();}}}
+    else{drsGood=0;if(fps<=57)qGood=0;}}}
+  else{qWinT=0;qWinF=0;}}
  /* transisi cuaca + suara kota berkala */
  if(Math.abs(weatherCur-weatherTarget)>.001){
   weatherCur+=(weatherTarget-weatherCur)*Math.min(1,dt*1.4);
@@ -4110,7 +4253,9 @@ function animate(){requestAnimationFrame(animate);
    amb.position.z+Math.cos(heading)*ahead);}
  /* shadow camera snapped to a 3 m grid: no swimming/shimmer while driving */
  const sx=Math.round(amb.position.x/3)*3,sz=Math.round(amb.position.z/3)*3;
- if(sx!==sun._sx||sz!==sun._sz||Math.abs(weatherCur-weatherTarget)>.001){
+ const snapMoved=sx!==sun._sx||sz!==sun._sz;
+ const weatherTrans=Math.abs(weatherCur-weatherTarget)>.001;
+ if(snapMoved||weatherTrans){
   sun._sx=sx;sun._sz=sz;
   sun.position.set(sx+sunOffCur.x,sunOffCur.y,sz+sunOffCur.z);
   sun.target.position.set(sx,0,sz);
@@ -4128,18 +4273,37 @@ function animate(){requestAnimationFrame(animate);
  sunGlowSpr.position.copy(camera.position)
   .addScaledVector(skyUniforms.sunDirection.value,330);
  waterUniforms.uTime.value=REDUCED?t*.35:t;
- /* shadow pass per tier: Tinggi tiap frame, Seimbang 30Hz, Hemat 20Hz */
- if(QT[QLEVEL].shadowOn&&frame%QT[QLEVEL].shadowEvery===0)
-  renderer.shadowMap.needsUpdate=true;
- if(frame%12===0)updateLOD();
- renderer.render(scene,camera);
+ /* shadow selektif: pass hanya bila ambulans bergerak cukup jauh,
+    sel shadow bergeser, cuaca bertransisi, atau heartbeat rendah
+    (aktor ambient tetap dapat bayangan segar). Saat berhenti/menu
+    Hemat turun dari 20Hz ke ~5Hz; saat melaju sama seperti semula. */
+ const qNow=QT[QLEVEL];
+ if(qNow.shadowOn&&frame-lastShadowFrame>=qNow.shadowEvery){
+  const moved=Math.hypot(amb.position.x-lastShadowX,
+   amb.position.z-lastShadowZ);
+  if(shadowDirty||snapMoved||weatherTrans||moved>.6||
+   frame-lastShadowFrame>=qNow.shadowEvery*4){
+   renderer.shadowMap.needsUpdate=true;
+   lastShadowFrame=frame;shadowDirty=false;
+   lastShadowX=amb.position.x;lastShadowZ=amb.position.z;}}
+ if(frame%10===0)updateLOD();
+ renderFrame();
  }catch(err){const d=$('err');d.style.display='block';d.textContent='Ada kendala: '+err.message;}
 }
 function updateQualityLabel(){
  const eff=QT[QLEVEL].name,cap=QT[QCAP].name;
  $('btnQuality').textContent='Grafis: '+eff;
  $('btnQuality2').textContent='Kualitas: '+eff+
-  (QLEVEL>QCAP?' (adaptif, maks '+cap+')':'');}
+  (QLEVEL>QCAP?' (adaptif, maks '+cap+')':'')+
+  ' · resolusi '+effPR().toFixed(2)+'x';}
+function applyResolution(){const pr=effPR();
+ if(Math.abs(pr-renderer.getPixelRatio())<.01)return;
+ renderer.setPixelRatio(pr);
+ renderer.setSize(innerWidth,innerHeight,false);
+ if(IS_MOBILE&&QLEVEL===2)setAniso(drs>=1.02?8:4);
+ syncPost();
+ starUniforms.uPR.value=pr;
+ updateQualityLabel();}
 function applyQuality(){const q=QT[QLEVEL];
  renderer.setPixelRatio(effPR());
  renderer.setSize(innerWidth,innerHeight,false);
@@ -4149,9 +4313,15 @@ function applyQuality(){const q=QT[QLEVEL];
   renderer.shadowMap.enabled=q.shadowOn;
   scene.traverse(o=>{if(o.isMesh&&o.material)o.material.needsUpdate=true;});}
  sun.castShadow=q.shadowOn;sun.shadow.radius=q.radius;
- if(q.shadowOn&&sun.shadow.mapSize.x!==q.shadow){
-  sun.shadow.mapSize.set(q.shadow,q.shadow);
+ const shSize=effShadow(q);
+ if(q.shadowOn&&sun.shadow.mapSize.x!==shSize){
+  sun.shadow.mapSize.set(shSize,shSize);
   if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}}
+ if(SHADOW_EXT!==q.shadowExt){SHADOW_EXT=q.shadowExt;
+  sun.shadow.camera.left=-SHADOW_EXT;sun.shadow.camera.right=SHADOW_EXT;
+  sun.shadow.camera.top=SHADOW_EXT;sun.shadow.camera.bottom=-SHADOW_EXT;
+  sun.shadow.camera.updateProjectionMatrix();}
+ shadowDirty=true;
  fountainDrops.forEach(d=>{if(d.m)d.m.visible=QLEVEL<2;
   if(d.jet)d.jet.visible=QLEVEL<3;});
  cloudGeo.instanceCount=q.clouds;
@@ -4163,11 +4333,15 @@ function applyQuality(){const q=QT[QLEVEL];
  document.body.classList.remove('q0','q1','q2','q3');
  document.body.classList.add('q'+QLEVEL);
  if(QLEVEL>=2)ANIM.signMats.forEach(m=>m.opacity=.95);
+ setAniso(anisoForTier());
+ syncPost();
  updateQualityLabel();
  updateLOD();renderer.shadowMap.needsUpdate=true;}
 window.__applyQuality=applyQuality;
 window.__ambPerf=function(){return{fps:Math.round(fpsEMA),quality:QT[QLEVEL].name,
- cap:QT[QCAP].name,pixelRatio:renderer.getPixelRatio(),
+ cap:QT[QCAP].name,pixelRatio:+renderer.getPixelRatio().toFixed(3),
+ drs:+drs.toFixed(3),post:postOn,msaa:postOn?postSamples:0,aniso:anisoNow,
+ shadow:QT[QLEVEL].shadowOn?effShadow(QT[QLEVEL]):0,
  calls:renderer.info.render.calls,triangles:renderer.info.render.triangles};};
 /* merge geometri statis di frame berikut: menu tampil dulu, muat tidak tertahan */
 requestAnimationFrame(()=>{mergeStaticCity();flushMergeQueue();
@@ -4176,7 +4350,7 @@ let resizeQueued=false;
 function onResize(){if(resizeQueued)return;resizeQueued=true;
  requestAnimationFrame(()=>{resizeQueued=false;
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth,innerHeight,false);updateLOD();});}
+  renderer.setSize(innerWidth,innerHeight,false);syncPost();updateLOD();});}
 addEventListener('resize',onResize);
 addEventListener('orientationchange',onResize);
 if(window.visualViewport)visualViewport.addEventListener('resize',onResize);

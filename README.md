@@ -12,7 +12,7 @@ Game simulator ambulans 3D: jemput pasien, antar ke rumah sakit sebelum waktu ha
 - Tabrakan solid untuk pohon, trotoar, mobil, hewan, manusia, gedung, tiang, dan pagar
 - Controller sentuh: panah kiri/kanan, pedal GAS/REM, sirene, nitro
 - Minimap, cuaca siang/sore/malam, garasi upgrade, pencapaian
-- Kualitas render adaptif anti-ngeframe untuk HP (mode Hemat, pixel ratio maks 1)
+- Grafik mobile dipertajam (FXAA + unsharp + anisotropic filtering) dengan kualitas render adaptif anti-ngeframe untuk HP (mode Hemat)
 
 ## Struktur
 
